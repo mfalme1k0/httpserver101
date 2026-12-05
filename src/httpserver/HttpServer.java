@@ -8,6 +8,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -31,6 +33,15 @@ public class HttpServer {
 
     /** Bounded pool so a flood of clients cannot create unlimited threads. */
     private static final int WORKER_THREADS = 16;
+
+    /**
+     * Exercise 9: how long an idle persistent connection may wait for its next
+     * request. Kept short because each open connection occupies a worker thread.
+     */
+    private static final int IDLE_TIMEOUT_MS = 5000;
+
+    /** Exercise 9: close a connection after this many requests so one client cannot hog a worker. */
+    private static final int MAX_REQUESTS_PER_CONNECTION = 100;
 
     public HttpServer(String host, int port, String documentRoot) {
         this.host = host;
@@ -67,36 +78,75 @@ public class HttpServer {
     }
 
     /**
-     * Handles a single client connection on a worker thread.
+     * Handles one client connection on a worker thread, serving requests in a
+     * loop until the client or server decides to close it (Exercise 9).
      * Owns the socket and is responsible for closing it.
+     *
+     * All requests are read from the same buffered stream, so bytes of a second
+     * (pipelined) request that arrived together with the first are not lost:
+     * HttpRequest.parse consumes exactly one request, including its body.
      */
     private void handleConnection(Socket client, Router router) {
         try (client) {
-            client.setSoTimeout(5000);
+            client.setSoTimeout(IDLE_TIMEOUT_MS);
             InputStream in = new BufferedInputStream(client.getInputStream());
-
-            HttpResponse response;
-            try {
-                HttpRequest request = HttpRequest.parse(in);
-                if (request == null) return; // client connected and left
-                System.out.printf("[%s] Method: %s  Path: %s%n",
-                        Thread.currentThread().getName(),
-                        request.method(), request.path());
-                System.out.printf("Host: %s  User-Agent: %s%n",
-                        request.header("Host"), request.header("User-Agent"));
-                response = router.route(request).header("Connection", "close");
-            } catch (HttpRequest.BadRequestException e) {
-                System.out.println("Bad request: " + e.getMessage());
-                response = new HttpResponse()
-                        .status(400)
-                        .header("Connection", "close")
-                        .body("Bad Request: " + e.getMessage(), "text/plain; charset=utf-8");
-            }
-
             OutputStream out = client.getOutputStream();
-            response.writeTo(out);
+
+            for (int served = 1; ; served++) {
+                HttpResponse response;
+                boolean keepAlive;
+                try {
+                    HttpRequest request = HttpRequest.parse(in);
+                    if (request == null) return; // client closed the connection
+                    System.out.printf("[%s] #%d Method: %s  Path: %s%n",
+                            Thread.currentThread().getName(), served,
+                            request.method(), request.path());
+                    System.out.printf("Host: %s  User-Agent: %s%n",
+                            request.header("Host"), request.header("User-Agent"));
+                    keepAlive = wantsKeepAlive(request) && served < MAX_REQUESTS_PER_CONNECTION;
+                    response = router.route(request);
+                } catch (HttpRequest.BadRequestException e) {
+                    System.out.println("Bad request: " + e.getMessage());
+                    // The stream may be out of sync after a malformed request: always close.
+                    keepAlive = false;
+                    response = new HttpResponse()
+                            .status(400)
+                            .body("Bad Request: " + e.getMessage(), "text/plain; charset=utf-8");
+                }
+
+                response.header("Connection", keepAlive ? "keep-alive" : "close");
+                if (keepAlive) {
+                    response.header("Keep-Alive", "timeout=" + (IDLE_TIMEOUT_MS / 1000)
+                            + ", max=" + (MAX_REQUESTS_PER_CONNECTION - served));
+                }
+                response.writeTo(out);
+
+                if (!keepAlive) return;
+            }
+        } catch (SocketTimeoutException e) {
+            // Idle timeout while waiting for the next request: normal, close quietly.
         } catch (IOException e) {
             System.err.println("Connection error: " + e.getMessage());
         }
+    }
+
+    /**
+     * Decides whether to keep the connection open after this request.
+     * HTTP/1.1 is persistent unless "Connection: close"; HTTP/1.0 is
+     * close-by-default unless "Connection: keep-alive". The header is a
+     * comma-separated, case-insensitive token list.
+     */
+    private static boolean wantsKeepAlive(HttpRequest request) {
+        String connection = request.header("Connection");
+        boolean close = false, keepAlive = false;
+        if (connection != null) {
+            for (String token : connection.split(",")) {
+                String t = token.trim().toLowerCase(Locale.ROOT);
+                if (t.equals("close")) close = true;
+                if (t.equals("keep-alive")) keepAlive = true;
+            }
+        }
+        if (close) return false;
+        return request.version().equals("HTTP/1.1") || keepAlive;
     }
 }
