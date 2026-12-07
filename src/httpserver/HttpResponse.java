@@ -28,6 +28,11 @@ public class HttpResponse {
     private byte[] body = new byte[0];
     private Path bodyFile; // if set, streamed from disk instead of using body
 
+    /** Plain-text response with the given status, e.g. text(404, "Not Found"). */
+    public static HttpResponse text(int status, String message) {
+        return new HttpResponse().status(status).body(message, "text/plain; charset=utf-8");
+    }
+
     public HttpResponse status(int status) { this.status = status; return this; }
     public int status() { return status; }
     public HttpResponse header(String name, String value) { headers.put(name, value); return this; }

@@ -15,6 +15,8 @@ import java.util.Map;
  * Exercise 4  - GET /, GET /hello, 404 otherwise.
  * Exercise 6  - static files from public/ with path-traversal protection.
  * Exercise 7  - POST /echo, 405 for unsupported methods.
+ * Exercise 10 - uses HttpResponse.text(...) for error responses; failures surface as exceptions
+ *               and are turned into 500 by ConnectionHandler.
  */
 public class Router {
     private final String documentRoot;
@@ -74,10 +76,7 @@ public class Router {
         }
 
         // Unsupported method -> 405 Method Not Allowed.
-        return new HttpResponse()
-                .status(405)
-                .header("Allow", "GET, POST")
-                .body("Method Not Allowed", TEXT);
+        return HttpResponse.text(405, "Method Not Allowed").header("Allow", "GET, POST");
     }
 
     private HttpResponse serveStatic(String urlPath) {
@@ -87,10 +86,10 @@ public class Router {
         try {
             decoded = URLDecoder.decode(urlPath.replace("+", "%2B"), StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
-            return new HttpResponse().status(400).body("Bad Request: invalid percent-encoding", TEXT);
+            return HttpResponse.text(400, "Bad Request: invalid percent-encoding");
         }
         if (decoded.indexOf('\0') >= 0) {
-            return new HttpResponse().status(400).body("Bad Request: invalid path", TEXT);
+            return HttpResponse.text(400, "Bad Request: invalid path");
         }
 
         // Drop every leading '/', otherwise resolve() would treat it as an absolute path.
@@ -124,7 +123,7 @@ public class Router {
     }
 
     private static HttpResponse notFound() {
-        return new HttpResponse().status(404).body("Not Found", TEXT);
+        return HttpResponse.text(404, "Not Found");
     }
 
     /** "/hello?name=x" routes as "/hello". */

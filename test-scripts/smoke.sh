@@ -9,3 +9,4 @@ curl -v "$BASE/hello.txt"
 curl -v "$BASE/does-not-exist"
 curl -v --path-as-is "$BASE/../../etc/passwd"
 curl -v -X POST -d "hello body" "$BASE/echo"
+curl -v -X DELETE "$BASE/echo"   # 405 Method Not Allowed + Allow header
