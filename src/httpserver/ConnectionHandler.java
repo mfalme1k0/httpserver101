@@ -73,7 +73,7 @@ public class ConnectionHandler {
 
             long millis = (System.nanoTime() - start) / 1_000_000;
             log.access(request == null ? null : request.method(),
-                    request == null ? null : request.path(),
+                    request == null ? null : request.target(),
                     response.status(), millis, note);
 
             if (!keepAlive) return;

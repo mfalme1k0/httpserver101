@@ -15,6 +15,7 @@ import java.util.Map;
  * Exercise 4  - GET /, GET /hello, 404 otherwise.
  * Exercise 6  - static files from public/ with path-traversal protection.
  * Exercise 7  - POST /echo, 405 for unsupported methods.
+ * Bonus 1    - query strings: /hello?name=Ada, and GET /query echoes every parameter.
  * Exercise 10 - uses HttpResponse.text(...) for error responses; failures surface as exceptions
  *               and are turned into 500 by ConnectionHandler.
  */
@@ -52,12 +53,17 @@ public class Router {
      * Exercise 7: POST /echo echoes the request body; other methods -> 405.
      */
     public HttpResponse route(HttpRequest request) {
-        String path = stripQuery(request.path());
+        String path = request.path(); // the query string is already split off
         String method = request.method();
 
         if (method.equals("GET")) {
             if (path.equals("/hello")) {
-                return new HttpResponse().body("Hello", TEXT);
+                String name = request.queryParam("name");
+                return new HttpResponse().body(
+                        name == null || name.isBlank() ? "Hello" : "Hello, " + name.strip(), TEXT);
+            }
+            if (path.equals("/query")) {
+                return queryEcho(request);
             }
             return serveStatic(path);
         }
@@ -122,13 +128,15 @@ public class Router {
         return MIME.getOrDefault(ext, "application/octet-stream");
     }
 
-    private static HttpResponse notFound() {
-        return HttpResponse.text(404, "Not Found");
+    /** Demo/debug route: one "name=value" line per query parameter value. */
+    private static HttpResponse queryEcho(HttpRequest request) {
+        StringBuilder out = new StringBuilder();
+        request.query().forEach((name, values) ->
+                values.forEach(v -> out.append(name).append('=').append(v).append('\n')));
+        return new HttpResponse().body(out.toString(), TEXT);
     }
 
-    /** "/hello?name=x" routes as "/hello". */
-    private static String stripQuery(String path) {
-        int q = path.indexOf('?');
-        return q < 0 ? path : path.substring(0, q);
+    private static HttpResponse notFound() {
+        return HttpResponse.text(404, "Not Found");
     }
 }
