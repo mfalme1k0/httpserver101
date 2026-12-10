@@ -37,6 +37,11 @@ public class HttpResponse {
     public int status() { return status; }
     public HttpResponse header(String name, String value) { headers.put(name, value); return this; }
 
+    /** Case-sensitive lookup of a header that was already set on this response. */
+    public String header(String name) {
+        return headers.get(name);
+    }
+
     public HttpResponse body(String text, String contentType) {
         return body(text.getBytes(StandardCharsets.UTF_8), contentType);
     }

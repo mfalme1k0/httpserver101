@@ -26,10 +26,19 @@ public class ConnectionHandler {
 
     private final Router router;
     private final AccessLog log;
+    private final Middleware.Handler pipeline;
 
     public ConnectionHandler(Router router, AccessLog log) {
         this.router = router;
         this.log = log;
+
+        // Build the pipeline once. Order: outermost → innermost.
+        // Add or remove middlewares here as the server grows.
+        this.pipeline = Middleware.chain(
+                router::route,                 // final handler
+                this::requestIdMiddleware,     // example middleware 1
+                this::poweredByMiddleware      // example middleware 2
+        );
     }
 
     /**
@@ -83,7 +92,7 @@ public class ConnectionHandler {
     /** A bug in a route must become a 500 for that client, never a dropped connection or a leaked stack trace. */
     private HttpResponse dispatch(HttpRequest request) {
         try {
-            return router.route(request);
+            return pipeline.handle(request);
         } catch (RuntimeException e) {
             log.error("Unhandled exception while routing " + request.method() + " " + request.path(), e);
             return HttpResponse.text(500, "Internal Server Error");
@@ -107,5 +116,26 @@ public class ConnectionHandler {
         }
         if (close) return false;
         return request.version().equals("HTTP/1.1") || keepAlive;
+    }
+
+    // ---------- example middlewares (Bonus 2) ----------
+
+    /**
+     * Adds a unique X-Request-Id header to every response.
+     * Useful for correlating access-log lines with client-side traces.
+     */
+    private HttpResponse requestIdMiddleware(HttpRequest request, Middleware.Handler next) {
+        HttpResponse response = next.handle(request);
+        if (response.header("X-Request-Id") == null) {
+            response.header("X-Request-Id", Long.toHexString(System.nanoTime()));
+        }
+        return response;
+    }
+
+    /** Adds a Server / X-Powered-By style header. */
+    private HttpResponse poweredByMiddleware(HttpRequest request, Middleware.Handler next) {
+        HttpResponse response = next.handle(request);
+        response.header("X-Powered-By", "httpserver101");
+        return response;
     }
 }
